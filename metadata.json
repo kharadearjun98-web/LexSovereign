@@ -1,0 +1,8 @@
+{
+  "name": "LexSovereign",
+  "description": "Superior multi-jurisdictional legal AI platform for complex billion-dollar litigation, verified lawyer directories, court hearings, and cross-border counsel across USA, India, and global courts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

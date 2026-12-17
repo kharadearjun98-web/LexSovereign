@@ -1,0 +1,707 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'arjunkharade242@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (
+        arr.size() == 0 || (arr[0] is string && arr[0].size() <= 300)
+      );
+    }
+
+    // Validation Blueprint: ClientProfile
+    function isValidClient(data) {
+      return data.keys().hasAll([
+        'uid', 'fullName', 'email', 'country', 'organization', 'clientType', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'fullName', 'email', 'country', 'organization', 'clientType', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.uid == request.auth.uid &&
+      data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+      data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+      data.country is string && data.country.size() >= 2 && data.country.size() <= 80 &&
+      data.organization is string && data.organization.size() <= 140 &&
+      data.clientType in ['individual', 'corporate', 'institutional'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: VerifiedLawyer
+    function isValidLawyer(data) {
+      return data.keys().hasAll([
+        'uid', 'fullName', 'barNumber', 'barAssociation', 'jurisdiction',
+        'primaryCourt', 'practiceAreas', 'admissionYear', 'firmName',
+        'hourlyRateUsd', 'bio', 'verificationStatus', 'verificationToken',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'fullName', 'barNumber', 'barAssociation', 'jurisdiction',
+        'primaryCourt', 'practiceAreas', 'admissionYear', 'firmName',
+        'hourlyRateUsd', 'bio', 'verificationStatus', 'verificationToken',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.uid == request.auth.uid &&
+      data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+      data.barNumber is string && data.barNumber.size() >= 4 && data.barNumber.size() <= 60 &&
+      data.barNumber.matches('^[A-Za-z0-9\\-/.\\s]+$') &&
+      data.barAssociation is string && data.barAssociation.size() >= 3 && data.barAssociation.size() <= 140 &&
+      data.jurisdiction is string && data.jurisdiction.size() >= 2 && data.jurisdiction.size() <= 80 &&
+      data.primaryCourt is string && data.primaryCourt.size() >= 2 && data.primaryCourt.size() <= 140 &&
+      data.practiceAreas is list && data.practiceAreas.size() >= 1 && data.practiceAreas.size() <= 8 &&
+      data.practiceAreas[0] is string && data.practiceAreas[0].size() >= 2 && data.practiceAreas[0].size() <= 80 &&
+      data.admissionYear is int && data.admissionYear >= 1950 && data.admissionYear <= 2026 &&
+      data.firmName is string && data.firmName.size() >= 2 && data.firmName.size() <= 140 &&
+      (data.hourlyRateUsd is int || data.hourlyRateUsd is float) && data.hourlyRateUsd >= 0 && data.hourlyRateUsd <= 25000 &&
+      data.bio is string && data.bio.size() >= 10 && data.bio.size() <= 800 &&
+      data.verificationStatus == 'verified' &&
+      data.verificationToken is string && data.verificationToken.size() >= 16 && data.verificationToken.size() <= 128 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: LawyerPrivateCredentials
+    function isValidLawyerPrivate(data) {
+      return data.keys().hasAll([
+        'uid', 'chambersEmail', 'verificationVerdict', 'verificationConfidence', 'credentialHash', 'verifiedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'chambersEmail', 'verificationVerdict', 'verificationConfidence', 'credentialHash', 'verifiedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.uid == request.auth.uid &&
+      data.chambersEmail is string && data.chambersEmail.size() >= 5 && data.chambersEmail.size() <= 160 &&
+      data.verificationVerdict is string && data.verificationVerdict.size() >= 4 && data.verificationVerdict.size() <= 500 &&
+      (data.verificationConfidence is int || data.verificationConfidence is float) &&
+      data.verificationConfidence >= 65 && data.verificationConfidence <= 100 &&
+      data.credentialHash is string && data.credentialHash.size() >= 16 && data.credentialHash.size() <= 128 &&
+      data.verifiedAt is timestamp;
+    }
+
+    // Validation Blueprint: LegalCase
+    function isValidCase(data) {
+      return data.keys().hasAll([
+        'ownerId', 'ownerRole', 'assignedLawyerId', 'title', 'docketNumber',
+        'jurisdiction', 'courtName', 'caseCategory', 'claimAmountUsd',
+        'currencyDisplay', 'status', 'opposingParty', 'summary',
+        'aiStrategyBrief', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'ownerRole', 'assignedLawyerId', 'title', 'docketNumber',
+        'jurisdiction', 'courtName', 'caseCategory', 'claimAmountUsd',
+        'currencyDisplay', 'status', 'opposingParty', 'summary',
+        'aiStrategyBrief', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerRole in ['client', 'lawyer'] &&
+      data.assignedLawyerId is string && data.assignedLawyerId.size() <= 128 &&
+      data.title is string && data.title.size() >= 4 && data.title.size() <= 200 &&
+      data.docketNumber is string && data.docketNumber.size() >= 2 && data.docketNumber.size() <= 80 &&
+      data.jurisdiction is string && data.jurisdiction.size() >= 2 && data.jurisdiction.size() <= 80 &&
+      data.courtName is string && data.courtName.size() >= 2 && data.courtName.size() <= 160 &&
+      data.caseCategory in [
+        'corporate_ma', 'antitrust', 'ip_patent', 'constitutional_writ',
+        'insolvency_ibc', 'arbitration', 'securities_fraud', 'criminal_defense', 'other'
+      ] &&
+      (data.claimAmountUsd is int || data.claimAmountUsd is float) &&
+      data.claimAmountUsd >= 0 && data.claimAmountUsd <= 1000000000000 &&
+      data.currencyDisplay is string && data.currencyDisplay.size() >= 1 && data.currencyDisplay.size() <= 20 &&
+      data.status in ['intake', 'active_litigation', 'discovery', 'hearing_scheduled', 'appeal', 'settled', 'closed'] &&
+      data.opposingParty is string && data.opposingParty.size() >= 2 && data.opposingParty.size() <= 160 &&
+      data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 4000 &&
+      data.aiStrategyBrief is string && data.aiStrategyBrief.size() <= 12000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: CourtHearing
+    function isValidHearing(data) {
+      return data.keys().hasAll([
+        'caseId', 'ownerId', 'hearingType', 'courtroom', 'judgeName',
+        'scheduledDate', 'status', 'consultationNotes', 'aiBenchPrep',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'caseId', 'ownerId', 'hearingType', 'courtroom', 'judgeName',
+        'scheduledDate', 'status', 'consultationNotes', 'aiBenchPrep',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.caseId) &&
+      isValidId(data.ownerId) &&
+      data.hearingType in [
+        'initial_appearance', 'motion_hearing', 'evidentiary_hearing',
+        'oral_argument', 'arbitration_tribunal', 'bail_writ_hearing', 'trial', 'sentencing'
+      ] &&
+      data.courtroom is string && data.courtroom.size() >= 2 && data.courtroom.size() <= 140 &&
+      data.judgeName is string && data.judgeName.size() >= 2 && data.judgeName.size() <= 120 &&
+      data.scheduledDate is string && data.scheduledDate.size() >= 4 && data.scheduledDate.size() <= 40 &&
+      data.status in ['scheduled', 'prep_in_progress', 'completed', 'adjourned'] &&
+      data.consultationNotes is string && data.consultationNotes.size() <= 6000 &&
+      data.aiBenchPrep is string && data.aiBenchPrep.size() <= 12000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: LawyerConsultation
+    function isValidConsultation(data) {
+      return data.keys().hasAll([
+        'clientId', 'clientName', 'lawyerId', 'lawyerName', 'caseId',
+        'jurisdiction', 'consultationType', 'claimExposureUsd', 'preferredDate',
+        'matterSummary', 'status', 'lawyerResponseNote', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'clientId', 'clientName', 'lawyerId', 'lawyerName', 'caseId',
+        'jurisdiction', 'consultationType', 'claimExposureUsd', 'preferredDate',
+        'matterSummary', 'status', 'lawyerResponseNote', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.clientId) &&
+      data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
+      isValidId(data.lawyerId) &&
+      data.lawyerName is string && data.lawyerName.size() >= 2 && data.lawyerName.size() <= 120 &&
+      data.caseId is string && data.caseId.size() <= 128 &&
+      data.jurisdiction is string && data.jurisdiction.size() >= 2 && data.jurisdiction.size() <= 80 &&
+      data.consultationType in ['court_hearing_prep', 'full_retainer', 'case_merits_review', 'cross_border_advisory'] &&
+      (data.claimExposureUsd is int || data.claimExposureUsd is float) &&
+      data.claimExposureUsd >= 0 && data.claimExposureUsd <= 1000000000000 &&
+      data.preferredDate is string && data.preferredDate.size() >= 2 && data.preferredDate.size() <= 40 &&
+      data.matterSummary is string && data.matterSummary.size() >= 10 && data.matterSummary.size() <= 2500 &&
+      data.status in ['requested', 'accepted', 'declined', 'completed'] &&
+      data.lawyerResponseNote is string && data.lawyerResponseNote.size() <= 2000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: MatterMessage
+    function isValidMatterMessage(data) {
+      return data.keys().hasAll(['consultationId', 'senderId', 'senderName', 'body', 'createdAt']) &&
+      data.keys().hasOnly(['consultationId', 'senderId', 'senderName', 'body', 'createdAt']) &&
+      isValidId(data.consultationId) &&
+      isValidId(data.senderId) &&
+      data.senderId == request.auth.uid &&
+      data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 120 &&
+      data.body is string && data.body.size() >= 1 && data.body.size() <= 3000 &&
+      data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: EvidenceRecord
+    function isValidEvidence(data) {
+      return data.keys().hasAll([
+        'ownerId', 'caseId', 'title', 'evidenceType', 'jurisdiction',
+        'sourceContent', 'custodyHash', 'authenticityStatus', 'verifiedFacts',
+        'allegations', 'aiObservations', 'contradictions', 'entities',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'caseId', 'title', 'evidenceType', 'jurisdiction',
+        'sourceContent', 'custodyHash', 'authenticityStatus', 'verifiedFacts',
+        'allegations', 'aiObservations', 'contradictions', 'entities',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.caseId is string && data.caseId.size() <= 128 &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
+      data.evidenceType in [
+        'pdf', 'contract', 'email', 'financial_record', 'witness_statement',
+        'image_scan', 'audio_transcript', 'video_index', 'message_log'
+      ] &&
+      data.jurisdiction is string && data.jurisdiction.size() >= 2 && data.jurisdiction.size() <= 80 &&
+      data.sourceContent is string && data.sourceContent.size() >= 10 && data.sourceContent.size() <= 16000 &&
+      data.custodyHash is string && data.custodyHash.size() >= 8 && data.custodyHash.size() <= 128 &&
+      data.authenticityStatus in ['verified_authentic', 'review_required', 'tampering_flag'] &&
+      isBoundedStringList(data.verifiedFacts, 12) &&
+      isBoundedStringList(data.allegations, 12) &&
+      isBoundedStringList(data.aiObservations, 12) &&
+      isBoundedStringList(data.contradictions, 12) &&
+      isBoundedStringList(data.entities, 20) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: LegalDigitalTwin
+    function isValidDigitalTwin(data) {
+      return data.keys().hasAll([
+        'caseId', 'ownerId', 'factsSummary', 'legalIssues', 'applicableLegislation',
+        'riskFactors', 'outstandingTasks', 'latestScenarioAnalysis', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'caseId', 'ownerId', 'factsSummary', 'legalIssues', 'applicableLegislation',
+        'riskFactors', 'outstandingTasks', 'latestScenarioAnalysis', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.caseId) &&
+      isValidId(data.ownerId) &&
+      data.factsSummary is string && data.factsSummary.size() >= 4 && data.factsSummary.size() <= 5000 &&
+      isBoundedStringList(data.legalIssues, 15) &&
+      isBoundedStringList(data.applicableLegislation, 15) &&
+      isBoundedStringList(data.riskFactors, 15) &&
+      isBoundedStringList(data.outstandingTasks, 15) &&
+      data.latestScenarioAnalysis is string && data.latestScenarioAnalysis.size() <= 12000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ContractDocument
+    function isValidContract(data) {
+      return data.keys().hasAll([
+        'ownerId', 'title', 'contractType', 'jurisdiction', 'counterparty',
+        'renewalDate', 'status', 'contractText', 'aiAuditReport', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'title', 'contractType', 'jurisdiction', 'counterparty',
+        'renewalDate', 'status', 'contractText', 'aiAuditReport', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.title is string && data.title.size() >= 3 && data.title.size() <= 200 &&
+      data.contractType in ['nda', 'msa', 'sha', 'investment', 'employment', 'licensing', 'saas', 'vendor', 'lease'] &&
+      data.jurisdiction is string && data.jurisdiction.size() >= 2 && data.jurisdiction.size() <= 80 &&
+      data.counterparty is string && data.counterparty.size() >= 2 && data.counterparty.size() <= 160 &&
+      data.renewalDate is string && data.renewalDate.size() >= 2 && data.renewalDate.size() <= 40 &&
+      data.status in ['draft', 'in_review', 'negotiating', 'executed', 'expired'] &&
+      data.contractText is string && data.contractText.size() >= 10 && data.contractText.size() <= 18000 &&
+      data.aiAuditReport is string && data.aiAuditReport.size() <= 12000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: LegalWorkflowRun
+    function isValidWorkflow(data) {
+      return data.keys().hasAll([
+        'ownerId', 'title', 'workflowType', 'jurisdiction', 'status',
+        'agentSummary', 'humanApprovalNote', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'title', 'workflowType', 'jurisdiction', 'status',
+        'agentSummary', 'humanApprovalNote', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.title is string && data.title.size() >= 3 && data.title.size() <= 200 &&
+      data.workflowType in ['case_intake_triage', 'multi_agent_research', 'discovery_audit', 'contract_diligence', 'hearing_pack'] &&
+      data.jurisdiction is string && data.jurisdiction.size() >= 2 && data.jurisdiction.size() <= 80 &&
+      data.status in ['running', 'awaiting_lawyer_approval', 'approved', 'rejected'] &&
+      data.agentSummary is string && data.agentSummary.size() >= 4 && data.agentSummary.size() <= 12000 &&
+      data.humanApprovalNote is string && data.humanApprovalNote.size() <= 1000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Collection: admins
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+    }
+
+    // Collection: clients
+    match /clients/{clientId} {
+      allow get: if isValidId(clientId) && (isOwner(clientId) || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || existing().uid == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(clientId) &&
+        clientId == request.auth.uid &&
+        isValidClient(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(clientId) &&
+        isValidClient(incoming()) &&
+        (isOwner(clientId) || isAdmin()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'country', 'organization', 'clientType', 'updatedAt'
+        ]);
+      allow delete: if isValidId(clientId) && (isOwner(clientId) || isAdmin());
+    }
+
+    // Collection: lawyers
+    match /lawyers/{lawyerId} {
+      allow get: if isValidId(lawyerId) && isSignedIn() && (existing().verificationStatus == 'verified' || isOwner(lawyerId) || isAdmin());
+      allow list: if isSignedIn() && existing().verificationStatus == 'verified';
+      allow create: if isVerifiedUser() &&
+        isValidId(lawyerId) &&
+        lawyerId == request.auth.uid &&
+        isValidLawyer(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/lawyers/$(lawyerId)/private/credentials);
+      allow update: if isVerifiedUser() &&
+        isValidId(lawyerId) &&
+        isValidLawyer(incoming()) &&
+        (isOwner(lawyerId) || isAdmin()) &&
+        incoming().uid == existing().uid &&
+        incoming().barNumber == existing().barNumber &&
+        incoming().verificationToken == existing().verificationToken &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'primaryCourt', 'practiceAreas', 'firmName', 'hourlyRateUsd', 'bio', 'updatedAt'
+        ]);
+      allow delete: if isValidId(lawyerId) && (isOwner(lawyerId) || isAdmin());
+
+      match /private/{docId} {
+        allow get: if isValidId(lawyerId) && isValidId(docId) && docId == 'credentials' && (isOwner(lawyerId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(lawyerId) || isAdmin());
+        allow create: if isVerifiedUser() &&
+          isValidId(lawyerId) &&
+          isValidId(docId) &&
+          docId == 'credentials' &&
+          lawyerId == request.auth.uid &&
+          isValidLawyerPrivate(incoming()) &&
+          incoming().verifiedAt == request.time;
+        allow delete: if isValidId(lawyerId) && isValidId(docId) && (isOwner(lawyerId) || isAdmin());
+      }
+    }
+
+    // Collection: cases & hearings subcollection
+    match /cases/{caseId} {
+      allow get: if isValidId(caseId) && isSignedIn() && (
+        existing().ownerId == request.auth.uid ||
+        existing().assignedLawyerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().ownerId == request.auth.uid ||
+        existing().assignedLawyerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(caseId) &&
+        isValidCase(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().assignedLawyerId == '' || exists(/databases/$(database)/documents/lawyers/$(incoming().assignedLawyerId)));
+      allow update: if isVerifiedUser() &&
+        isValidId(caseId) &&
+        isValidCase(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().ownerRole == existing().ownerRole &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (incoming().assignedLawyerId == '' || exists(/databases/$(database)/documents/lawyers/$(incoming().assignedLawyerId))) &&
+        (
+          isAdmin() ||
+          (
+            !(existing().status in ['settled', 'closed']) &&
+            (existing().ownerId == request.auth.uid || existing().assignedLawyerId == request.auth.uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'docketNumber', 'jurisdiction', 'courtName', 'caseCategory',
+              'claimAmountUsd', 'currencyDisplay', 'status', 'opposingParty',
+              'summary', 'aiStrategyBrief', 'assignedLawyerId', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(caseId) && isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      match /hearings/{hearingId} {
+        allow get: if isValidId(caseId) && isValidId(hearingId) && isSignedIn() && (
+          get(/databases/$(database)/documents/cases/$(caseId)).data.ownerId == request.auth.uid ||
+          get(/databases/$(database)/documents/cases/$(caseId)).data.assignedLawyerId == request.auth.uid ||
+          isAdmin()
+        );
+        allow list: if isValidId(caseId) && isSignedIn() && (
+          get(/databases/$(database)/documents/cases/$(caseId)).data.ownerId == request.auth.uid ||
+          get(/databases/$(database)/documents/cases/$(caseId)).data.assignedLawyerId == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser() &&
+          isValidId(caseId) &&
+          isValidId(hearingId) &&
+          isValidHearing(incoming()) &&
+          incoming().caseId == caseId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/cases/$(caseId)) &&
+          (
+            get(/databases/$(database)/documents/cases/$(caseId)).data.ownerId == request.auth.uid ||
+            get(/databases/$(database)/documents/cases/$(caseId)).data.assignedLawyerId == request.auth.uid ||
+            isAdmin()
+          );
+        allow update: if isVerifiedUser() &&
+          isValidId(caseId) &&
+          isValidId(hearingId) &&
+          isValidHearing(incoming()) &&
+          incoming().caseId == existing().caseId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/cases/$(caseId)) &&
+          (
+            isAdmin() ||
+            (
+              existing().status != 'completed' &&
+              (
+                get(/databases/$(database)/documents/cases/$(caseId)).data.ownerId == request.auth.uid ||
+                get(/databases/$(database)/documents/cases/$(caseId)).data.assignedLawyerId == request.auth.uid
+              ) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'hearingType', 'courtroom', 'judgeName', 'scheduledDate',
+                'status', 'consultationNotes', 'aiBenchPrep', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(caseId) && isValidId(hearingId) && isVerifiedUser() && (
+          existing().ownerId == request.auth.uid || isAdmin()
+        );
+      }
+    }
+
+    // Collection: consultations & messages subcollection
+    match /consultations/{consultationId} {
+      allow get: if isValidId(consultationId) && isSignedIn() && (
+        existing().clientId == request.auth.uid ||
+        existing().lawyerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().clientId == request.auth.uid ||
+        existing().lawyerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(consultationId) &&
+        isValidConsultation(incoming()) &&
+        incoming().clientId == request.auth.uid &&
+        incoming().status == 'requested' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/lawyers/$(incoming().lawyerId));
+      allow update: if isVerifiedUser() &&
+        isValidId(consultationId) &&
+        isValidConsultation(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().lawyerId == existing().lawyerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            !(existing().status in ['declined', 'completed']) &&
+            (
+              (
+                existing().lawyerId == request.auth.uid &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lawyerResponseNote', 'updatedAt'])
+              ) ||
+              (
+                existing().clientId == request.auth.uid &&
+                existing().status == 'requested' &&
+                incoming().status == 'requested' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['matterSummary', 'preferredDate', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(consultationId) && isVerifiedUser() && (
+        existing().clientId == request.auth.uid || isAdmin()
+      );
+
+      match /messages/{messageId} {
+        allow get: if isValidId(consultationId) && isValidId(messageId) && isSignedIn() && (
+          get(/databases/$(database)/documents/consultations/$(consultationId)).data.clientId == request.auth.uid ||
+          get(/databases/$(database)/documents/consultations/$(consultationId)).data.lawyerId == request.auth.uid ||
+          isAdmin()
+        );
+        allow list: if isValidId(consultationId) && isSignedIn() && (
+          get(/databases/$(database)/documents/consultations/$(consultationId)).data.clientId == request.auth.uid ||
+          get(/databases/$(database)/documents/consultations/$(consultationId)).data.lawyerId == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser() &&
+          isValidId(consultationId) &&
+          isValidId(messageId) &&
+          isValidMatterMessage(incoming()) &&
+          incoming().consultationId == consultationId &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/consultations/$(consultationId)) &&
+          (
+            get(/databases/$(database)/documents/consultations/$(consultationId)).data.clientId == request.auth.uid ||
+            get(/databases/$(database)/documents/consultations/$(consultationId)).data.lawyerId == request.auth.uid ||
+            isAdmin()
+          );
+      }
+    }
+
+    // Collection: evidence
+    match /evidence/{evidenceId} {
+      allow get: if isValidId(evidenceId) && isSignedIn() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(evidenceId) &&
+        isValidEvidence(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(evidenceId) &&
+        isValidEvidence(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().custodyHash == existing().custodyHash &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'authenticityStatus', 'verifiedFacts', 'allegations', 'aiObservations',
+          'contradictions', 'entities', 'updatedAt'
+        ]);
+      allow delete: if isValidId(evidenceId) && isVerifiedUser() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // Collection: digital_twins (1:1 Master Gate with parent case)
+    match /digital_twins/{caseId} {
+      allow get: if isValidId(caseId) && isSignedIn() && (
+        existing().ownerId == request.auth.uid ||
+        get(/databases/$(database)/documents/cases/$(caseId)).data.assignedLawyerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(caseId) &&
+        isValidDigitalTwin(incoming()) &&
+        incoming().caseId == caseId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/cases/$(caseId)) &&
+        (
+          get(/databases/$(database)/documents/cases/$(caseId)).data.ownerId == request.auth.uid ||
+          get(/databases/$(database)/documents/cases/$(caseId)).data.assignedLawyerId == request.auth.uid ||
+          isAdmin()
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(caseId) &&
+        isValidDigitalTwin(incoming()) &&
+        incoming().caseId == existing().caseId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/cases/$(caseId)) &&
+        (
+          isAdmin() ||
+          existing().ownerId == request.auth.uid ||
+          get(/databases/$(database)/documents/cases/$(caseId)).data.assignedLawyerId == request.auth.uid
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'factsSummary', 'legalIssues', 'applicableLegislation', 'riskFactors',
+          'outstandingTasks', 'latestScenarioAnalysis', 'updatedAt'
+        ]);
+      allow delete: if isValidId(caseId) && isVerifiedUser() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // Collection: contracts
+    match /contracts/{contractId} {
+      allow get: if isValidId(contractId) && isSignedIn() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(contractId) &&
+        isValidContract(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(contractId) &&
+        isValidContract(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status != 'expired' &&
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'contractText', 'aiAuditReport', 'renewalDate', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(contractId) && isVerifiedUser() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // Collection: workflows
+    match /workflows/{workflowId} {
+      allow get: if isValidId(workflowId) && isSignedIn() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(workflowId) &&
+        isValidWorkflow(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(workflowId) &&
+        isValidWorkflow(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            !(existing().status in ['approved', 'rejected']) &&
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'agentSummary', 'humanApprovalNote', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(workflowId) && isVerifiedUser() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+    }
+  }
+}
