@@ -550,21 +550,69 @@ ${sourceText ? `Submitted Clause / Document Text to Analyze:\n${sourceText}` : '
         return res.status(400).json({ error: 'Message text cannot be empty.' });
       }
 
-      const ai = getGeminiClient();
       const contextSummary = workspaceContext
         ? `\nCurrent User Workspace Context:\n- Active View: ${String(workspaceContext.activeSection || 'cases')}\n- User Role: ${String(workspaceContext.role || 'client')}\n- Active Cases Count: ${Number(workspaceContext.caseCount || 0)}\n- Verified Lawyers Enrolled: ${Number(workspaceContext.lawyerCount || 0)}\n- Active Case Focus: ${String(workspaceContext.activeCaseSummary || 'None selected')}\n`
         : '';
 
+      const systemPrompt = `You are LexSovereign AI Counsel — an elite, problem-solving legal AI assistant engineered to surpass Harvey AI across USA (Federal, SCOTUS, Delaware Chancery, State courts), India (Supreme Court of India, High Courts, NCLT/IBC, BNS/BNSS/BSA 2023), UK, Singapore (SIAC), EU, and international arbitration.
+Your mandate is to SOLVE ANY legal, procedural, evidentiary, contractual, compliance, or courtroom problem the user brings—whether they are a verified lawyer preparing for a billion-dollar hearing or a client seeking clarity on rights, filings, jurisdiction, or counsel engagement.${contextSummary}
+Rules:
+1. Give concrete, structured, actionable solutions—never vague generalities.
+2. Cite exact statutes, rules (FRCP, FRE, Delaware DGCL, Indian Constitution, BNS/BNSS/BSA 2023, CPC, IBC, Arbitration & Conciliation Act 1996, New York Convention), and verifiable precedents.
+3. If the user asks to draft or fix a clause, motion, or oral argument, deliver ready-to-use text immediately.`;
+
+      // Route through Groq when GROQ_API_KEY is configured in server secrets
+      const groqApiKey = process.env.GROQ_API_KEY?.trim();
+      if (groqApiKey) {
+        try {
+          const groqMessages = [
+            { role: 'system', content: systemPrompt },
+            ...sanitizedHistory.map((m) => ({
+              role: m.role === 'model' ? 'assistant' : 'user',
+              content: m.parts[0].text,
+            })),
+          ];
+
+          const groqResp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${groqApiKey}`,
+            },
+            body: JSON.stringify({
+              model: process.env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile',
+              messages: groqMessages,
+              temperature: 0.3,
+              max_tokens: 2048,
+            }),
+            signal: AbortSignal.timeout(25000),
+          });
+
+          if (groqResp.ok) {
+            const groqData = (await groqResp.json()) as {
+              choices?: Array<{ message?: { content?: string } }>;
+            };
+            const reply = groqData?.choices?.[0]?.message?.content?.trim();
+            if (reply) {
+              return res.json({ reply, sources: [] });
+            }
+          } else {
+            console.warn('Groq assistant request returned status:', groqResp.status);
+          }
+        } catch (groqErr) {
+          console.warn(
+            'Groq assistant fallback triggered:',
+            groqErr instanceof Error ? groqErr.message : 'Request failed'
+          );
+        }
+      }
+
+      const ai = getGeminiClient();
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
         contents: sanitizedHistory,
         config: {
-          systemInstruction: `You are LexSovereign AI Counsel — an elite, problem-solving legal AI assistant engineered to surpass Harvey AI across USA (Federal, SCOTUS, Delaware Chancery, State courts), India (Supreme Court of India, High Courts, NCLT/IBC, BNS/BNSS/BSA 2023), UK, Singapore (SIAC), EU, and international arbitration.
-Your mandate is to SOLVE ANY legal, procedural, evidentiary, contractual, compliance, or courtroom problem the user brings—whether they are a verified lawyer preparing for a billion-dollar hearing or a client seeking clarity on rights, filings, jurisdiction, or counsel engagement.${contextSummary}
-Rules:
-1. Give concrete, structured, actionable solutions—never vague generalities.
-2. Cite exact statutes, rules (FRCP, FRE, Delaware DGCL, Indian Constitution, BNS/BNSS/BSA 2023, CPC, IBC, Arbitration & Conciliation Act 1996, New York Convention), and verifiable precedents grounded via Search.
-3. If the user asks to draft or fix a clause, motion, or oral argument, deliver ready-to-use text immediately.`,
+          systemInstruction: systemPrompt,
           thinkingConfig: { thinkingLevel: ThinkingLevel.XHIGH },
           tools: [{ googleSearch: {} }],
         },
